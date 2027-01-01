@@ -150,6 +150,9 @@ func newContent(title string, icon fyne.Resource, body, actions fyne.CanvasObjec
 	if onTitleBar {
 		hdr = container.NewThemeOverride(hdr, theme.DarkChromeTheme(0))
 	}
+	if actions == nil {
+		actions = Actions(nil)
+	}
 	footer := container.New(layout.NewCustomPaddedLayout(12, 4, 4, 4), actions)
 	var footerContent fyne.CanvasObject = footer
 	if options.FooterSeparator {

@@ -147,9 +147,11 @@ func NewRow() RowSurface {
 func (s RowSurface) activeDecorator() RowDecorator {
 	id := theme.CurrentSkin()
 	if id == theme.SkinFlat || s.decorators == nil {
+		s.syncLayerVisibility(theme.SkinFlat)
 		return nil
 	}
 	if d, ok := s.decorators[id]; ok {
+		s.syncLayerVisibility(id)
 		return d
 	}
 	d := currentRowDecorator()
@@ -161,7 +163,22 @@ func (s RowSurface) activeDecorator() RowDecorator {
 			}
 		}
 	}
+	s.syncLayerVisibility(id)
 	return d
+}
+
+func (s RowSurface) syncLayerVisibility(active theme.SkinID) {
+	if s.layer == nil {
+		return
+	}
+	for id, d := range s.decorators {
+		hide := id != active
+		for _, obj := range d.Objects() {
+			if hide {
+				obj.Hide()
+			}
+		}
+	}
 }
 
 // Objects returns the surface layers to place beneath row content.
@@ -516,6 +533,13 @@ func (r *floatingSurfaceRenderer) Refresh() {
 	r.background.Shadow.Color = ftheme.Color(ftheme.ColorNameShadow)
 	if d := r.activeDecorator(); d != nil {
 		d.Refresh(r.background)
+	}
+	for id, dec := range r.decorators {
+		if id != theme.CurrentSkin() {
+			for _, obj := range dec.Objects() {
+				obj.Hide()
+			}
+		}
 	}
 	r.background.Refresh()
 	r.Layout(r.surface.Size())
