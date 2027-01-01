@@ -18,16 +18,19 @@ Imports must **only** point downward (or stay within the same package).
 
 ```text
 Layer 3 — Composite Components
-  menu/        (ActionMenu, FloatingActionMenu, DropdownMenu, MenuBar, DismissiblePopup)
-  parameter/   (Parameter, Jog)
-  modal/       (NewWindow, NewContent, Actions, Frame, LoadingOverlay)
-  dialog/      (Confirmation, ShowInformation, NewEntryForm)
-  shortcuts/   (Label, NewReferenceModal)
-  themecard/   (Card with split light/dark preview)
+  menu/         (ActionMenu, FloatingActionMenu, DropdownMenu, MenuBar, DismissiblePopup)
+  parameter/    (Parameter, Jog)
+  modal/        (NewWindow, NewContent, Actions, Frame, LoadingOverlay)
+  dialog/       (Confirmation, ShowInformation, NewEntryForm)
+  folderpicker/ (Picker, FileKind, Place, Options)
+  shortcuts/    (Label, NewReferenceModal)
+  themecard/    (Card with split light/dark preview)
         │
         ▼
 Layer 2 — Atomic Components
   button/      (Button, Help, Close, MacClose, TooltipButton, ChoiceButton)
+  badge/       (Badge, NewCount, semantic variants)
+  empty/       (State with icon tile, title, message, and action)
   slider/      (Slider)
   jogslider/   (JogSlider)
   segmented/   (Control)

@@ -20,7 +20,9 @@ import (
 	"fyne.io/fyne/v2/test"
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"github.com/toneflow-app/toneui/badge"
 	"github.com/toneflow-app/toneui/button"
+	"github.com/toneflow-app/toneui/empty"
 	"github.com/toneflow-app/toneui/header"
 	"github.com/toneflow-app/toneui/input"
 	"github.com/toneflow-app/toneui/jogslider"
@@ -236,6 +238,29 @@ func main() {
 				))
 				bar.ShowControls(window.Actions{})
 				return container.NewVBox(layout.NewSpacer(), bar, layout.NewSpacer())
+			},
+		},
+		{
+			name: "badge",
+			size: fyne.NewSize(460, 72),
+			build: func(fyne.Canvas) fyne.CanvasObject {
+				return container.NewCenter(container.NewHBox(
+					badge.New("Neutral", badge.Neutral),
+					badge.New("Primary", badge.Primary),
+					badge.New("Success", badge.Success),
+					badge.New("Warning", badge.Warning),
+					badge.New("Error", badge.Error),
+					badge.NewCount(12),
+				))
+			},
+		},
+		{
+			name: "empty",
+			size: fyne.NewSize(460, 230),
+			build: func(fyne.Canvas) fyne.CanvasObject {
+				action := button.NewWithIcon("Add Folder", ftheme.FolderNewIcon(), nil)
+				action.Importance = widget.HighImportance
+				return empty.New(ftheme.FolderOpenIcon(), "No items yet", "Add a folder to start browsing your local files.", action)
 			},
 		},
 		{

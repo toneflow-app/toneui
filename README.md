@@ -179,6 +179,20 @@ In-window `TitleBar`, minimize/maximize/close `Controls`, `DragArea`, and minimu
 |---|---|
 | ![Window light](docs/screenshots/window-light.png) | ![Window dark](docs/screenshots/window-dark.png) |
 
+### `badge`
+Compact themed pill badges (`Neutral`, `Primary`, `Success`, `Warning`, `Error`) and numeric counters (`NewCount`).
+
+| Light | Dark |
+|---|---|
+| ![Badge light](docs/screenshots/badge-light.png) | ![Badge dark](docs/screenshots/badge-dark.png) |
+
+### `empty`
+Centered empty-state view with optional icon tile, title, wrapping description, and action button.
+
+| Light | Dark |
+|---|---|
+| ![Empty light](docs/screenshots/empty-light.png) | ![Empty dark](docs/screenshots/empty-dark.png) |
+
 ### Additional Packages
 - **`tokens`** — shared corner radius scale, stroke widths, and text sizes.
 - **`colorutil`** — RGB/NRGBA helpers, blending, and selection tinting.
@@ -188,6 +202,7 @@ In-window `TitleBar`, minimize/maximize/close `Controls`, `DragArea`, and minimu
 - **`tooltip`** — nonblocking `InformationalPopup`, delayed `HoverTooltip`, and `TooltipLayer`.
 - **`menu`** — `ActionMenu`, `FloatingActionMenu`, `DropdownMenu`, `MenuBar`, and `DismissiblePopup`.
 - **`dialog`** — `Confirmation`, `ShowInformation`, and `NewEntryForm`.
+- **`folderpicker`** — asynchronous local folder and file browser modal with search, breadcrumbs, list/grid views, hidden-item toggle, and new-folder creation.
 - **`shortcuts`** — platform-formatted `Label` and tabbed `NewReferenceModal`.
 - **`themecard`** — selectable theme card with split light/dark preview.
 
