@@ -7,6 +7,7 @@ package segmented
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -16,6 +17,39 @@ import (
 	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// Decorator lets external skins draw optional overlays on a SegmentedControl.
+type Decorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh()
+}
+
+var (
+	decMu      sync.RWMutex
+	decorators = map[theme.SkinID]func(*Control) Decorator{}
+)
+
+// RegisterDecorator registers an optional Decorator for skinID.
+func RegisterDecorator(skinID theme.SkinID, factory func(*Control) Decorator) {
+	decMu.Lock()
+	defer decMu.Unlock()
+	if factory == nil {
+		delete(decorators, skinID)
+		return
+	}
+	decorators[skinID] = factory
+}
+
+func currentDecorator(c *Control) Decorator {
+	decMu.RLock()
+	factory := decorators[theme.CurrentSkin()]
+	decMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(c)
+}
 
 // Control selects one of a few options shown side by side.
 type Control struct {
@@ -96,9 +130,10 @@ func (c *Control) TypedKey(event *fyne.KeyEvent) {
 
 func (c *Control) CreateRenderer() fyne.WidgetRenderer {
 	r := &segmentedRenderer{
-		control: c,
-		track:   canvas.NewRectangle(nil),
-		focus:   canvas.NewRectangle(nil),
+		control:    c,
+		track:      canvas.NewRectangle(nil),
+		focus:      canvas.NewRectangle(nil),
+		decorators: map[theme.SkinID]Decorator{},
 	}
 	r.track.CornerRadius = tokens.RadiusControl()
 	r.track.StrokeWidth = tokens.StrokeHairline
@@ -109,11 +144,27 @@ func (c *Control) CreateRenderer() fyne.WidgetRenderer {
 }
 
 type segmentedRenderer struct {
-	control  *Control
-	track    *canvas.Rectangle
-	focus    *canvas.Rectangle
-	segments []*canvas.Rectangle
-	labels   []*canvas.Text
+	control    *Control
+	track      *canvas.Rectangle
+	focus      *canvas.Rectangle
+	segments   []*canvas.Rectangle
+	labels     []*canvas.Text
+	decorators map[theme.SkinID]Decorator
+}
+
+func (r *segmentedRenderer) activeDecorator() Decorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentDecorator(r.control)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 const segmentedInset float32 = 3
@@ -134,6 +185,9 @@ func (r *segmentedRenderer) rebuild() {
 
 func (r *segmentedRenderer) Layout(size fyne.Size) {
 	r.track.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	count := len(r.segments)
 	if count == 0 {
 		return
@@ -208,6 +262,9 @@ func (r *segmentedRenderer) Refresh() {
 	r.focus.StrokeColor = ftheme.Color(ftheme.ColorNameForegroundOnPrimary)
 	r.focus.Hidden = !c.focused
 	r.Layout(c.Size())
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh()
+	}
 	r.track.Refresh()
 	r.focus.Refresh()
 }
@@ -216,6 +273,9 @@ func (r *segmentedRenderer) Objects() []fyne.CanvasObject {
 	objs := []fyne.CanvasObject{r.track}
 	for _, seg := range r.segments {
 		objs = append(objs, seg)
+	}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
 	}
 	for _, lbl := range r.labels {
 		objs = append(objs, lbl)

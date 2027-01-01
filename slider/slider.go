@@ -5,11 +5,46 @@
 package slider
 
 import (
+	"sync"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
 	"github.com/toneflow-app/toneui/theme"
 )
+
+// Decorator lets external skins add optional layers under or over the thumb.
+type Decorator interface {
+	UnderThumb() []fyne.CanvasObject
+	OverThumb() []fyne.CanvasObject
+	Update(thumb *canvas.Circle)
+}
+
+var (
+	decMu      sync.RWMutex
+	decorators = map[theme.SkinID]func(*Slider) Decorator{}
+)
+
+// RegisterDecorator registers an optional slider Decorator for skinID.
+func RegisterDecorator(skinID theme.SkinID, factory func(*Slider) Decorator) {
+	decMu.Lock()
+	defer decMu.Unlock()
+	if factory == nil {
+		delete(decorators, skinID)
+		return
+	}
+	decorators[skinID] = factory
+}
+
+func currentDecorator(s *Slider) Decorator {
+	decMu.RLock()
+	factory := decorators[theme.CurrentSkin()]
+	decMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(s)
+}
 
 // Slider keeps native interaction and rounds both track segments.
 type Slider struct {
@@ -38,24 +73,77 @@ func (s *Slider) CreateRenderer() fyne.WidgetRenderer {
 	r := &roundedSliderRenderer{
 		WidgetRenderer: s.Slider.CreateRenderer(),
 		slider:         s,
+		decorators:     map[theme.SkinID]Decorator{},
 	}
 	r.roundTracks()
+	r.updateDecorator()
 	return r
 }
 
 type roundedSliderRenderer struct {
 	fyne.WidgetRenderer
-	slider *Slider
+	slider     *Slider
+	decorators map[theme.SkinID]Decorator
+}
+
+func (r *roundedSliderRenderer) activeDecorator() Decorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentDecorator(r.slider)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *roundedSliderRenderer) Layout(size fyne.Size) {
 	r.WidgetRenderer.Layout(size)
 	r.roundTracks()
+	r.updateDecorator()
 }
 
 func (r *roundedSliderRenderer) Refresh() {
 	r.WidgetRenderer.Refresh()
 	r.roundTracks()
+	r.updateDecorator()
+}
+
+func (r *roundedSliderRenderer) Objects() []fyne.CanvasObject {
+	base := r.WidgetRenderer.Objects()
+	d := r.activeDecorator()
+	if d == nil {
+		return base
+	}
+	under := d.UnderThumb()
+	over := d.OverThumb()
+	objs := make([]fyne.CanvasObject, 0, len(base)+len(under)+len(over))
+	for _, obj := range base {
+		if _, isThumb := obj.(*canvas.Circle); isThumb {
+			objs = append(objs, under...)
+		}
+		objs = append(objs, obj)
+	}
+	return append(objs, over...)
+}
+
+func (r *roundedSliderRenderer) updateDecorator() {
+	d := r.activeDecorator()
+	if d == nil {
+		return
+	}
+	var thumb *canvas.Circle
+	for _, obj := range r.WidgetRenderer.Objects() {
+		if c, ok := obj.(*canvas.Circle); ok {
+			thumb = c
+			break
+		}
+	}
+	d.Update(thumb)
 }
 
 func (r *roundedSliderRenderer) roundTracks() {

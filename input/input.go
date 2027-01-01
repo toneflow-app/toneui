@@ -11,6 +11,7 @@ import (
 	"math"
 	"strconv"
 	stdstrings "strings"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -185,11 +186,45 @@ func (c entryTheme) invalid() bool {
 	return c.entry != nil && !c.entry.Disabled() && c.entry.Validator != nil && c.entry.Validator(c.entry.Text) != nil
 }
 
+// EntryDecorator lets external skins add optional visual layers inside Entry.
+type EntryDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh()
+}
+
+var (
+	entryDecMu      sync.RWMutex
+	entryDecorators = map[theme.SkinID]func(*Entry) EntryDecorator{}
+)
+
+// RegisterEntryDecorator registers an optional EntryDecorator for skinID.
+func RegisterEntryDecorator(skinID theme.SkinID, factory func(*Entry) EntryDecorator) {
+	entryDecMu.Lock()
+	defer entryDecMu.Unlock()
+	if factory == nil {
+		delete(entryDecorators, skinID)
+		return
+	}
+	entryDecorators[skinID] = factory
+}
+
+func currentEntryDecorator(e *Entry) EntryDecorator {
+	entryDecMu.RLock()
+	f := entryDecorators[theme.CurrentSkin()]
+	entryDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f(e)
+}
+
 func (e *Entry) CreateRenderer() fyne.WidgetRenderer {
 	return &entryPresentationRenderer{
 		WidgetRenderer:   e.Entry.CreateRenderer(),
 		entry:            e,
 		validationBorder: canvas.NewRectangle(color.Transparent),
+		decorators:       map[theme.SkinID]EntryDecorator{},
 	}
 }
 
@@ -197,6 +232,22 @@ type entryPresentationRenderer struct {
 	fyne.WidgetRenderer
 	entry            *Entry
 	validationBorder *canvas.Rectangle
+	decorators       map[theme.SkinID]EntryDecorator
+}
+
+func (r *entryPresentationRenderer) activeDecorator() EntryDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentEntryDecorator(r.entry)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *entryPresentationRenderer) withoutValidationUI(refresh func()) {
@@ -207,6 +258,9 @@ func (r *entryPresentationRenderer) withoutValidationUI(refresh func()) {
 }
 
 func (r *entryPresentationRenderer) Layout(size fyne.Size) {
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	if r.entry.validationStyle {
 		r.withoutValidationUI(func() { r.WidgetRenderer.Layout(size) })
 		r.preserveEntryInset()
@@ -227,6 +281,10 @@ func (r *entryPresentationRenderer) MinSize() fyne.Size {
 
 func (r *entryPresentationRenderer) Objects() []fyne.CanvasObject {
 	objs := r.WidgetRenderer.Objects()
+	if d := r.activeDecorator(); d != nil {
+		frame := min(2, len(objs))
+		objs = append(append(append([]fyne.CanvasObject(nil), objs[:frame]...), d.Objects()...), objs[frame:]...)
+	}
 	if !r.entry.validationStyle {
 		return objs
 	}
@@ -234,6 +292,9 @@ func (r *entryPresentationRenderer) Objects() []fyne.CanvasObject {
 }
 
 func (r *entryPresentationRenderer) Refresh() {
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh()
+	}
 	if !r.entry.validationStyle {
 		r.WidgetRenderer.Refresh()
 		r.WidgetRenderer.Layout(r.entry.Size())

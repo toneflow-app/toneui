@@ -7,6 +7,7 @@ package menu
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -623,8 +624,35 @@ type menuBarRenderer struct {
 	background *canvas.Rectangle
 }
 
+// BarDecorator lets external skins customize the MenuBar background.
+type BarDecorator interface {
+	Refresh(bg *canvas.Rectangle)
+}
+
+var (
+	barDecMu      sync.RWMutex
+	barDecorators = map[theme.SkinID]func() BarDecorator{}
+)
+
+// RegisterBarDecorator registers an optional BarDecorator for skinID.
+func RegisterBarDecorator(skinID theme.SkinID, factory func() BarDecorator) {
+	barDecMu.Lock()
+	defer barDecMu.Unlock()
+	if factory == nil {
+		delete(barDecorators, skinID)
+		return
+	}
+	barDecorators[skinID] = factory
+}
+
 func (r *menuBarRenderer) Refresh() {
 	r.background.FillColor = r.bar.Theme().Color(ftheme.ColorNameBackground, fyne.CurrentApp().Settings().ThemeVariant())
+	barDecMu.RLock()
+	f := barDecorators[theme.CurrentSkin()]
+	barDecMu.RUnlock()
+	if f != nil {
+		f().Refresh(r.background)
+	}
 	r.background.Refresh()
 	r.WidgetRenderer.Refresh()
 }

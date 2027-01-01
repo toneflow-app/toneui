@@ -16,7 +16,41 @@ import (
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	uistrings "github.com/toneflow-app/toneui/strings"
+	"github.com/toneflow-app/toneui/theme"
 )
+
+// TitleBarDecorator lets external skins add a gradient/chrome layer behind TitleBar.
+type TitleBarDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh()
+}
+
+var (
+	tbDecMu      sync.RWMutex
+	tbDecorators = map[theme.SkinID]func() TitleBarDecorator{}
+)
+
+// RegisterTitleBarDecorator registers an optional TitleBarDecorator for skinID.
+func RegisterTitleBarDecorator(skinID theme.SkinID, factory func() TitleBarDecorator) {
+	tbDecMu.Lock()
+	defer tbDecMu.Unlock()
+	if factory == nil {
+		delete(tbDecorators, skinID)
+		return
+	}
+	tbDecorators[skinID] = factory
+}
+
+func currentTitleBarDecorator() TitleBarDecorator {
+	tbDecMu.RLock()
+	f := tbDecorators[theme.CurrentSkin()]
+	tbDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
 
 // Actions holds window caption button callbacks.
 type Actions struct {
@@ -292,17 +326,36 @@ func (bar *TitleBar) SetMaximizeHovered(hovered bool) {
 
 func (bar *TitleBar) CreateRenderer() fyne.WidgetRenderer {
 	bg := canvas.NewRectangle(ftheme.Color(ftheme.ColorNameBackground))
-	return &titleBarRenderer{bar: bar, background: bg}
+	return &titleBarRenderer{bar: bar, background: bg, decorators: map[theme.SkinID]TitleBarDecorator{}}
 }
 
 type titleBarRenderer struct {
 	bar        *TitleBar
 	background *canvas.Rectangle
+	decorators map[theme.SkinID]TitleBarDecorator
+}
+
+func (r *titleBarRenderer) activeDecorator() TitleBarDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentTitleBarDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *titleBarRenderer) Layout(size fyne.Size) {
 	bar := r.bar
 	r.background.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	mw := min(bar.menu.MinSize().Width, size.Width)
 	bar.menu.Move(fyne.NewPos(0, 0))
 	bar.menu.Resize(fyne.NewSize(mw, size.Height))
@@ -333,12 +386,19 @@ func (r *titleBarRenderer) MinSize() fyne.Size {
 func (r *titleBarRenderer) Refresh() {
 	r.background.FillColor = r.bar.Theme().Color(ftheme.ColorNameBackground, fyne.CurrentApp().Settings().ThemeVariant())
 	r.background.Refresh()
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh()
+	}
 	r.Layout(r.bar.Size())
 	canvas.Refresh(r.bar)
 }
 
 func (r *titleBarRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.background, r.bar.menu, r.bar.controls}
+	objs := []fyne.CanvasObject{r.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return append(objs, r.bar.menu, r.bar.controls)
 }
 
 func (*titleBarRenderer) Destroy() {}

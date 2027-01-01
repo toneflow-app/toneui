@@ -6,14 +6,49 @@ package tile
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/driver/desktop"
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// FaceDecorator lets external skins add optional layers to Tile and ChoiceCard.
+type FaceDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(pos fyne.Position, size fyne.Size)
+	Apply(selected, hovered bool)
+}
+
+var (
+	faceDecMu      sync.RWMutex
+	faceDecorators = map[theme.SkinID]func() FaceDecorator{}
+)
+
+// RegisterFaceDecorator registers an optional FaceDecorator for skinID.
+func RegisterFaceDecorator(skinID theme.SkinID, factory func() FaceDecorator) {
+	faceDecMu.Lock()
+	defer faceDecMu.Unlock()
+	if factory == nil {
+		delete(faceDecorators, skinID)
+		return
+	}
+	faceDecorators[skinID] = factory
+}
+
+func currentFaceDecorator() FaceDecorator {
+	faceDecMu.RLock()
+	factory := faceDecorators[theme.CurrentSkin()]
+	faceDecMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory()
+}
 
 const (
 	tilePadding   float32 = 10
@@ -108,6 +143,7 @@ func (t *Tile) CreateRenderer() fyne.WidgetRenderer {
 		check:      canvas.NewImageFromResource(ftheme.ConfirmIcon()),
 		title:      canvas.NewText(t.title, nil),
 		caption:    canvas.NewText(t.caption, nil),
+		decorators: map[theme.SkinID]FaceDecorator{},
 	}
 	r.background.CornerRadius = tokens.RadiusCard()
 	r.focus.CornerRadius = tokens.RadiusCard() + 2
@@ -129,10 +165,29 @@ type tileRenderer struct {
 	background, focus *canvas.Rectangle
 	icon, check       *canvas.Image
 	title, caption    *canvas.Text
+	decorators        map[theme.SkinID]FaceDecorator
+}
+
+func (r *tileRenderer) activeDecorator() FaceDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentFaceDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *tileRenderer) Layout(size fyne.Size) {
 	r.background.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(fyne.Position{}, size)
+	}
 	r.focus.Move(fyne.NewPos(-2, -2))
 	r.focus.Resize(size.AddWidthHeight(4, 4))
 	tw := max(0, size.Width-2*tilePadding)
@@ -212,6 +267,9 @@ func (r *tileRenderer) Refresh() {
 	r.title.Color = fg
 	r.caption.Text = t.caption
 	r.caption.Color = ftheme.Color(ftheme.ColorNamePlaceHolder)
+	if d := r.activeDecorator(); d != nil {
+		d.Apply(t.selected, t.hovered && !t.disabled)
+	}
 	r.Layout(t.Size())
 	for _, obj := range r.Objects() {
 		obj.Refresh()
@@ -219,7 +277,11 @@ func (r *tileRenderer) Refresh() {
 }
 
 func (r *tileRenderer) Objects() []fyne.CanvasObject {
-	objs := []fyne.CanvasObject{r.focus, r.background, r.icon, r.check, r.title, r.caption}
+	objs := []fyne.CanvasObject{r.focus, r.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	objs = append(objs, r.icon, r.check, r.title, r.caption)
 	if r.tile.art != nil {
 		objs = append(objs, r.tile.art)
 	}
@@ -284,6 +346,7 @@ func (c *ChoiceCard) CreateRenderer() fyne.WidgetRenderer {
 		icon:        canvas.NewImageFromResource(c.icon),
 		title:       canvas.NewText(c.title, nil),
 		description: canvas.NewText(c.description, nil),
+		decorators:  map[theme.SkinID]FaceDecorator{},
 	}
 	r.background.CornerRadius = tokens.RadiusCard()
 	r.title.TextStyle.Bold = true
@@ -298,10 +361,29 @@ type choiceCardRenderer struct {
 	background         *canvas.Rectangle
 	icon               *canvas.Image
 	title, description *canvas.Text
+	decorators         map[theme.SkinID]FaceDecorator
+}
+
+func (r *choiceCardRenderer) activeDecorator() FaceDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentFaceDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *choiceCardRenderer) Layout(size fyne.Size) {
 	r.background.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(fyne.Position{}, size)
+	}
 	r.icon.Move(fyne.NewPos(16, (size.Height-24)/2))
 	r.icon.Resize(fyne.NewSquareSize(24))
 	tw := max(0, size.Width-72)
@@ -340,6 +422,9 @@ func (r *choiceCardRenderer) Refresh() {
 	r.icon.Resource = ftheme.NewColoredResource(c.icon, iconColor)
 	r.title.Color = fg
 	r.description.Color = ftheme.Color(ftheme.ColorNamePlaceHolder)
+	if d := r.activeDecorator(); d != nil {
+		d.Apply(c.selected, c.hovered && !c.disabled)
+	}
 	r.Layout(c.Size())
 	for _, obj := range r.Objects() {
 		obj.Refresh()
@@ -347,7 +432,11 @@ func (r *choiceCardRenderer) Refresh() {
 }
 
 func (r *choiceCardRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.background, r.icon, r.title, r.description}
+	objs := []fyne.CanvasObject{r.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return append(objs, r.icon, r.title, r.description)
 }
 
 func (*choiceCardRenderer) Destroy() {}

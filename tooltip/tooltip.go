@@ -19,6 +19,18 @@ import (
 // Informational overlays are UI-thread owned and never capture shortcut actions.
 var informationalPopups = map[fyne.CanvasObject]bool{}
 
+// MarkInformational marks overlay as nonblocking for shortcut handling.
+func MarkInformational(overlay fyne.CanvasObject) {
+	if overlay != nil {
+		informationalPopups[overlay] = true
+	}
+}
+
+// UnmarkInformational removes overlay from the nonblocking registry.
+func UnmarkInformational(overlay fyne.CanvasObject) {
+	delete(informationalPopups, overlay)
+}
+
 // InformationalPopup is a nonblocking overlay tracked separately from modal dialogs.
 type InformationalPopup struct {
 	*widget.PopUp

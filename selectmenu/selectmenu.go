@@ -14,7 +14,41 @@ import (
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	uistrings "github.com/toneflow-app/toneui/strings"
+	"github.com/toneflow-app/toneui/theme"
 )
+
+// Decorator lets external skins add optional visual layers to Select.
+type Decorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh()
+}
+
+var (
+	decMu      sync.RWMutex
+	decorators = map[theme.SkinID]func(*Select) Decorator{}
+)
+
+// RegisterDecorator registers an optional Select Decorator for skinID.
+func RegisterDecorator(skinID theme.SkinID, factory func(*Select) Decorator) {
+	decMu.Lock()
+	defer decMu.Unlock()
+	if factory == nil {
+		delete(decorators, skinID)
+		return
+	}
+	decorators[skinID] = factory
+}
+
+func currentDecorator(s *Select) Decorator {
+	decMu.RLock()
+	factory := decorators[theme.CurrentSkin()]
+	decMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(s)
+}
 
 // MenuPresenter displays a menu anchored below anchor and returns a hide function.
 type MenuPresenter func(menu *fyne.Menu, c fyne.Canvas, anchor fyne.CanvasObject, width float32) func()
@@ -135,6 +169,7 @@ func (s *Select) CreateRenderer() fyne.WidgetRenderer {
 		WidgetRenderer: s.Select.CreateRenderer(),
 		control:        s,
 		selectedIcon:   &canvas.Image{FillMode: canvas.ImageFillContain},
+		decorators:     map[theme.SkinID]Decorator{},
 	}
 	r.Refresh()
 	return r
@@ -144,10 +179,29 @@ type selectLabelRenderer struct {
 	fyne.WidgetRenderer
 	control      *Select
 	selectedIcon *canvas.Image
+	decorators   map[theme.SkinID]Decorator
+}
+
+func (r *selectLabelRenderer) activeDecorator() Decorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentDecorator(r.control)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *selectLabelRenderer) Refresh() {
 	r.WidgetRenderer.Refresh()
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh()
+	}
 	for _, obj := range r.Objects() {
 		if lbl, ok := obj.(*widget.RichText); ok {
 			for _, seg := range lbl.Segments {
@@ -169,7 +223,14 @@ func (r *selectLabelRenderer) Refresh() {
 }
 
 func (r *selectLabelRenderer) Objects() []fyne.CanvasObject {
-	return append(r.WidgetRenderer.Objects(), r.selectedIcon)
+	base := r.WidgetRenderer.Objects()
+	d := r.activeDecorator()
+	if d == nil {
+		return append(base, r.selectedIcon)
+	}
+	fill := min(1, len(base))
+	objs := append(append(append([]fyne.CanvasObject(nil), base[:fill]...), d.Objects()...), base[fill:]...)
+	return append(objs, r.selectedIcon)
 }
 
 func (r *selectLabelRenderer) MinSize() fyne.Size {
@@ -186,6 +247,9 @@ func (r *selectLabelRenderer) iconOffset() float32 {
 
 func (r *selectLabelRenderer) Layout(size fyne.Size) {
 	r.WidgetRenderer.Layout(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	if !r.selectedIcon.Visible() {
 		return
 	}

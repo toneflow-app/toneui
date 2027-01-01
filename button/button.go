@@ -275,6 +275,39 @@ func (b *TooltipButton) MouseOut() {
 	b.hoverTooltip.MouseOut()
 }
 
+// ChoiceDecorator lets external skins add optional layers behind a ChoiceButton's icon and arrow.
+type ChoiceDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh(b *ChoiceButton, background *canvas.Rectangle)
+}
+
+var (
+	choiceDecMu      sync.RWMutex
+	choiceDecorators = map[theme.SkinID]func(*ChoiceButton) ChoiceDecorator{}
+)
+
+// RegisterChoiceDecorator registers an optional ChoiceDecorator for skinID.
+func RegisterChoiceDecorator(skinID theme.SkinID, factory func(*ChoiceButton) ChoiceDecorator) {
+	choiceDecMu.Lock()
+	defer choiceDecMu.Unlock()
+	if factory == nil {
+		delete(choiceDecorators, skinID)
+		return
+	}
+	choiceDecorators[skinID] = factory
+}
+
+func currentChoiceDecorator(b *ChoiceButton) ChoiceDecorator {
+	choiceDecMu.RLock()
+	factory := choiceDecorators[theme.CurrentSkin()]
+	choiceDecMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(b)
+}
+
 // ChoiceButton is an icon with a drop-down arrow that opens a choice menu.
 type ChoiceButton struct {
 	widget.DisableableWidget
@@ -340,6 +373,7 @@ func (b *ChoiceButton) CreateRenderer() fyne.WidgetRenderer {
 		background: canvas.NewRectangle(color.Transparent),
 		icon:       widget.NewIcon(b.icon),
 		arrow:      widget.NewIcon(ftheme.MenuDropDownIcon()),
+		decorators: map[theme.SkinID]ChoiceDecorator{},
 	}
 	r.background.CornerRadius = tokens.RadiusSmall()
 	r.background.StrokeWidth = tokens.StrokeHairline
@@ -351,10 +385,29 @@ type choiceButtonRenderer struct {
 	button      *ChoiceButton
 	background  *canvas.Rectangle
 	icon, arrow *widget.Icon
+	decorators  map[theme.SkinID]ChoiceDecorator
+}
+
+func (r *choiceButtonRenderer) activeDecorator() ChoiceDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentChoiceDecorator(r.button)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *choiceButtonRenderer) Layout(size fyne.Size) {
 	r.background.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	const iconSize, arrowSize float32 = 18, 14
 	total := iconSize + 4 + arrowSize
 	left := (size.Width - total) / 2
@@ -387,6 +440,9 @@ func (r *choiceButtonRenderer) Refresh() {
 	}
 	r.background.FillColor = fill
 	r.background.StrokeColor = ftheme.Color(theme.ControlBorderColor)
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh(b, r.background)
+	}
 	r.icon.SetResource(ftheme.NewColoredResource(b.icon, tint))
 	r.arrow.SetResource(ftheme.NewColoredResource(ftheme.MenuDropDownIcon(), tint))
 	r.background.Refresh()
@@ -394,7 +450,11 @@ func (r *choiceButtonRenderer) Refresh() {
 }
 
 func (r *choiceButtonRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.background, r.icon, r.arrow}
+	objs := []fyne.CanvasObject{r.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return append(objs, r.icon, r.arrow)
 }
 
 func (*choiceButtonRenderer) Destroy() {}

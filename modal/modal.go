@@ -7,6 +7,7 @@ package modal
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -90,19 +91,19 @@ func NewWindow(title string, icon fyne.Resource, body, actions fyne.CanvasObject
 
 // NewWindowWithOptions frames modal content with custom Options.
 func NewWindowWithOptions(title string, icon fyne.Resource, body, actions fyne.CanvasObject, dismiss func(), parent fyne.Window, options Options, tools ...fyne.CanvasObject) *widget.PopUp {
-	content := newContent(title, icon, body, actions, dismiss, options, true, tools...)
-	frame := &Frame{content: content}
+	content, hdr := newContent(title, icon, body, actions, dismiss, options, true, tools...)
+	frame := &Frame{content: content, header: hdr}
 	frame.ExtendBaseWidget(frame)
 	return New(frame, parent)
 }
 
 // NewContent frames content for an OS window using native title/close chrome.
 func NewContent(body, actions fyne.CanvasObject, options Options, tools ...fyne.CanvasObject) fyne.CanvasObject {
-	content := newContent("", nil, body, actions, nil, options, false, tools...)
+	content, _ := newContent("", nil, body, actions, nil, options, false, tools...)
 	return window.WithMinSize(content, options.MinimumSize, options.FitContent)
 }
 
-func newContent(title string, icon fyne.Resource, body, actions fyne.CanvasObject, dismiss func(), options Options, onTitleBar bool, tools ...fyne.CanvasObject) fyne.CanvasObject {
+func newContent(title string, icon fyne.Resource, body, actions fyne.CanvasObject, dismiss func(), options Options, onTitleBar bool, tools ...fyne.CanvasObject) (fyne.CanvasObject, fyne.CanvasObject) {
 	macClose := onTitleBar && button.MacModalClose && dismiss != nil
 	closeBtn := button.NewCloseThemed(dismiss, onTitleBar)
 	var heading fyne.CanvasObject
@@ -155,13 +156,47 @@ func newContent(title string, icon fyne.Resource, body, actions fyne.CanvasObjec
 		footerContent = container.NewVBox(separator.New(), footer)
 	}
 	page := container.New(layout.NewCustomPaddedLayout(16, 16, 4, 4), body)
-	return container.New(layout.NewCustomPaddedLayout(frameTop, 8, 16, 16), container.NewBorder(container.NewVBox(hdr, separator.New()), footerContent, nil, nil, page))
+	return container.New(layout.NewCustomPaddedLayout(frameTop, 8, 16, 16), container.NewBorder(container.NewVBox(hdr, separator.New()), footerContent, nil, nil, page)), hdr
+}
+
+// FrameDecorator lets external skins draw title bars or header bands behind modal frames.
+type FrameDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size, headerHeight float32)
+	Refresh(border *canvas.Rectangle, hasHeader bool)
+}
+
+var (
+	frameDecMu      sync.RWMutex
+	frameDecorators = map[theme.SkinID]func() FrameDecorator{}
+)
+
+// RegisterFrameDecorator registers an optional FrameDecorator for skinID.
+func RegisterFrameDecorator(skinID theme.SkinID, factory func() FrameDecorator) {
+	frameDecMu.Lock()
+	defer frameDecMu.Unlock()
+	if factory == nil {
+		delete(frameDecorators, skinID)
+		return
+	}
+	frameDecorators[skinID] = factory
+}
+
+func currentFrameDecorator() FrameDecorator {
+	frameDecMu.RLock()
+	f := frameDecorators[theme.CurrentSkin()]
+	frameDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // Frame draws the subtle rounded outline around modal content.
 type Frame struct {
 	widget.BaseWidget
 	content fyne.CanvasObject
+	header  fyne.CanvasObject
 }
 
 // NewFrame wraps content in a modal Frame.
@@ -174,25 +209,52 @@ func NewFrame(content fyne.CanvasObject) *Frame {
 func (f *Frame) CreateRenderer() fyne.WidgetRenderer {
 	border := canvas.NewRectangle(color.Transparent)
 	border.StrokeWidth = tokens.StrokeHairline
-	r := &frameRenderer{frame: f, border: border}
+	r := &frameRenderer{frame: f, border: border, decorators: map[theme.SkinID]FrameDecorator{}}
 	r.Refresh()
 	return r
 }
 
 type frameRenderer struct {
-	frame  *Frame
-	border *canvas.Rectangle
+	frame      *Frame
+	border     *canvas.Rectangle
+	decorators map[theme.SkinID]FrameDecorator
+}
+
+func (r *frameRenderer) activeDecorator() FrameDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentFrameDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *frameRenderer) Layout(size fyne.Size) {
 	r.border.Resize(size)
 	r.frame.content.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		hh := float32(0)
+		if r.frame.header != nil {
+			hh = frameTop + r.frame.header.Size().Height - tokens.StrokeHairline
+		}
+		d.Layout(size, max(0, hh))
+	}
 }
 
 func (r *frameRenderer) MinSize() fyne.Size { return r.frame.content.MinSize() }
 
 func (r *frameRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.border, r.frame.content}
+	var objs []fyne.CanvasObject
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return append(objs, r.border, r.frame.content)
 }
 
 func (*frameRenderer) Destroy() {}
@@ -200,6 +262,9 @@ func (*frameRenderer) Destroy() {}
 func (r *frameRenderer) Refresh() {
 	r.border.StrokeColor = ftheme.Color(theme.PanelBorderColor)
 	r.border.CornerRadius = tokens.RadiusSurface()
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh(r.border, r.frame.header != nil)
+	}
 	r.border.Refresh()
 	r.Layout(r.frame.Size())
 	r.frame.content.Refresh()

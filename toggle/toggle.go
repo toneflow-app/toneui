@@ -5,14 +5,50 @@
 package toggle
 
 import (
+	"sync"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/driver/desktop"
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	uistrings "github.com/toneflow-app/toneui/strings"
+	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// TileDecorator lets external skins draw optional overlays on a checkbox Tile.
+type TileDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(tilePos fyne.Position, tileSize fyne.Size)
+	Refresh()
+}
+
+var (
+	tileDecMu      sync.RWMutex
+	tileDecorators = map[theme.SkinID]func(*Tile) TileDecorator{}
+)
+
+// RegisterTileDecorator registers an optional TileDecorator for skinID.
+func RegisterTileDecorator(skinID theme.SkinID, factory func(*Tile) TileDecorator) {
+	tileDecMu.Lock()
+	defer tileDecMu.Unlock()
+	if factory == nil {
+		delete(tileDecorators, skinID)
+		return
+	}
+	tileDecorators[skinID] = factory
+}
+
+func currentTileDecorator(t *Tile) TileDecorator {
+	tileDecMu.RLock()
+	factory := tileDecorators[theme.CurrentSkin()]
+	tileDecMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(t)
+}
 
 // Tile is a rounded checkbox tile with optional icon and label.
 type Tile struct {
@@ -80,10 +116,11 @@ func (c *Tile) MouseUp(*desktop.MouseEvent) { c.pressed = false; c.Refresh() }
 
 func (c *Tile) CreateRenderer() fyne.WidgetRenderer {
 	r := &tileRenderer{
-		control: c,
-		tile:    canvas.NewRectangle(nil),
-		box:     canvas.NewRectangle(nil),
-		check:   widget.NewIcon(ftheme.ConfirmIcon()),
+		control:    c,
+		tile:       canvas.NewRectangle(nil),
+		box:        canvas.NewRectangle(nil),
+		check:      widget.NewIcon(ftheme.ConfirmIcon()),
+		decorators: map[theme.SkinID]TileDecorator{},
 	}
 	if c.Icon != nil {
 		r.icon = widget.NewIcon(c.Icon)
@@ -98,12 +135,28 @@ func (c *Tile) CreateRenderer() fyne.WidgetRenderer {
 }
 
 type tileRenderer struct {
-	control *Tile
-	tile    *canvas.Rectangle
-	box     *canvas.Rectangle
-	check   *widget.Icon
-	icon    *widget.Icon
-	label   *canvas.Text
+	control    *Tile
+	tile       *canvas.Rectangle
+	box        *canvas.Rectangle
+	check      *widget.Icon
+	icon       *widget.Icon
+	label      *canvas.Text
+	decorators map[theme.SkinID]TileDecorator
+}
+
+func (r *tileRenderer) activeDecorator() TileDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentTileDecorator(r.control)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *tileRenderer) MinSize() fyne.Size {
@@ -120,6 +173,9 @@ func (r *tileRenderer) MinSize() fyne.Size {
 func (r *tileRenderer) Layout(size fyne.Size) {
 	r.tile.Move(fyne.NewPos(0, (size.Height-36)/2))
 	r.tile.Resize(fyne.NewSize(36, 36))
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(r.tile.Position(), r.tile.Size())
+	}
 	r.box.Move(fyne.NewPos(8, (size.Height-20)/2))
 	r.box.Resize(fyne.NewSize(20, 20))
 	r.check.Move(fyne.NewPos(10, (size.Height-16)/2))
@@ -135,7 +191,11 @@ func (r *tileRenderer) Layout(size fyne.Size) {
 }
 
 func (r *tileRenderer) Objects() []fyne.CanvasObject {
-	objs := []fyne.CanvasObject{r.tile, r.box, r.check}
+	objs := []fyne.CanvasObject{r.tile}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	objs = append(objs, r.box, r.check)
 	if r.icon != nil {
 		objs = append(objs, r.icon)
 	}
@@ -152,6 +212,9 @@ func (r *tileRenderer) Refresh() {
 	r.tile.CornerRadius = tokens.RadiusControl()
 	r.box.CornerRadius = tokens.RadiusCheckbox()
 	r.tile.FillColor = ftheme.Color(ftheme.ColorNameButton)
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh()
+	}
 	if c.hovered && !c.Disabled() {
 		r.tile.FillColor = ftheme.Color(ftheme.ColorNameHover)
 	}

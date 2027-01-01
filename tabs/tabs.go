@@ -7,6 +7,7 @@ package tabs
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -19,6 +20,42 @@ import (
 	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// Decorator lets external skins customize tab face rendering, selected text
+// color, and whether the divider leaves a gap under the active tab.
+type Decorator interface {
+	SurfaceObjects() []fyne.CanvasObject
+	SurfaceLayout(size fyne.Size)
+	SurfaceRefresh(selected bool, bg, bottom *canvas.Rectangle)
+	SelectedForeground(current fyne.Theme, variant fyne.ThemeVariant) (color.Color, bool)
+	DividerGap() bool
+}
+
+var (
+	decMu      sync.RWMutex
+	decorators = map[theme.SkinID]func() Decorator{}
+)
+
+// RegisterDecorator registers an optional tabs Decorator for skinID.
+func RegisterDecorator(skinID theme.SkinID, factory func() Decorator) {
+	decMu.Lock()
+	defer decMu.Unlock()
+	if factory == nil {
+		delete(decorators, skinID)
+		return
+	}
+	decorators[skinID] = factory
+}
+
+func currentDecorator() Decorator {
+	decMu.RLock()
+	f := decorators[theme.CurrentSkin()]
+	decMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
 
 // Item describes a named page in Tabs.
 type Item struct {
@@ -98,7 +135,7 @@ func newTabs(sidebar, scrollPages bool, items ...*Item) *Tabs {
 		row.Add(container.NewStack(surf, container.NewThemeOverride(btn, appearance)))
 	}
 
-	cur.divider = newTabDivider()
+	cur.divider = newTabDivider(row)
 	hdr := container.New(tabHeaderLayout{}, row, cur.divider)
 	page := container.New(layout.NewCustomPaddedLayout(8, 0, 0, 0), cur.body)
 	cur.content = container.NewBorder(hdr, nil, nil, nil, page)
@@ -205,6 +242,8 @@ func (cur *Tabs) SelectIndex(index int) {
 		return
 	}
 	cur.selected = index
+	cur.divider.selected = index
+	cur.divider.Refresh()
 	for i, row := range cur.sidebarRows {
 		row.SetSelected(i == index)
 	}
@@ -251,6 +290,11 @@ func (cur *tabButtonTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVar
 		case ftheme.ColorNameButton:
 			return cur.AppTheme.Color(ftheme.ColorNameSelection, variant)
 		case ftheme.ColorNameForeground:
+			if d := currentDecorator(); d != nil {
+				if c, ok := d.SelectedForeground(cur.AppTheme, variant); ok {
+					return c
+				}
+			}
 			return cur.AppTheme.Color(ftheme.ColorNamePrimary, variant)
 		}
 	} else if name == ftheme.ColorNameButton {
@@ -282,12 +326,35 @@ func (s *tabSurface) setSelected(selected bool) {
 	s.Refresh()
 }
 
-func (s *tabSurface) CreateRenderer() fyne.WidgetRenderer { return &tabSurfaceRenderer{surface: s} }
+func (s *tabSurface) CreateRenderer() fyne.WidgetRenderer {
+	return &tabSurfaceRenderer{surface: s, decorators: map[theme.SkinID]Decorator{}}
+}
 
-type tabSurfaceRenderer struct{ surface *tabSurface }
+type tabSurfaceRenderer struct {
+	surface    *tabSurface
+	decorators map[theme.SkinID]Decorator
+}
+
+func (r *tabSurfaceRenderer) activeDecorator() Decorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
+}
 
 func (r *tabSurfaceRenderer) Layout(size fyne.Size) {
 	r.surface.background.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.SurfaceLayout(size)
+	}
 	bh := min(float32(2), size.Height)
 	r.surface.bottomFill.Move(fyne.NewPos(0, max(0, size.Height-bh)))
 	r.surface.bottomFill.Resize(fyne.NewSize(size.Width, bh))
@@ -296,7 +363,11 @@ func (r *tabSurfaceRenderer) Layout(size fyne.Size) {
 func (*tabSurfaceRenderer) MinSize() fyne.Size { return fyne.Size{} }
 
 func (r *tabSurfaceRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.surface.background, r.surface.bottomFill}
+	objs := []fyne.CanvasObject{r.surface.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.SurfaceObjects()...)
+	}
+	return append(objs, r.surface.bottomFill)
 }
 
 func (*tabSurfaceRenderer) Destroy() {}
@@ -315,45 +386,71 @@ func (r *tabSurfaceRenderer) Refresh() {
 		bg.Hide()
 		r.surface.bottomFill.Hide()
 	}
+	if d := r.activeDecorator(); d != nil {
+		d.SurfaceRefresh(r.surface.selected, bg, r.surface.bottomFill)
+	}
 	bg.Refresh()
 	r.surface.bottomFill.Refresh()
 	r.Layout(r.surface.Size())
 }
 
-type tabDivider struct{ widget.BaseWidget }
+type tabDivider struct {
+	widget.BaseWidget
+	row      *fyne.Container
+	selected int
+}
 
-func newTabDivider() *tabDivider {
-	d := &tabDivider{}
+func newTabDivider(row *fyne.Container) *tabDivider {
+	d := &tabDivider{row: row, selected: -1}
 	d.ExtendBaseWidget(d)
 	return d
 }
 
 func (d *tabDivider) CreateRenderer() fyne.WidgetRenderer {
-	return &tabDividerRenderer{divider: d, line: canvas.NewLine(ftheme.Color(ftheme.ColorNameSeparator))}
+	return &tabDividerRenderer{
+		divider: d,
+		left:    canvas.NewLine(ftheme.Color(ftheme.ColorNameSeparator)),
+		right:   canvas.NewLine(ftheme.Color(ftheme.ColorNameSeparator)),
+	}
 }
 
 type tabDividerRenderer struct {
-	divider *tabDivider
-	line    *canvas.Line
+	divider     *tabDivider
+	left, right *canvas.Line
 }
 
 func (r *tabDividerRenderer) Layout(size fyne.Size) {
+	start, end := float32(0), float32(0)
+	if d := currentDecorator(); d != nil && d.DividerGap() {
+		if sel := r.divider.selected; sel >= 0 && sel < len(r.divider.row.Objects) {
+			obj := r.divider.row.Objects[sel]
+			start = obj.Position().X
+			end = start + obj.Size().Width
+		}
+	}
 	y := size.Height / 2
-	r.line.Position1 = fyne.NewPos(0, y)
-	r.line.Position2 = fyne.NewPos(size.Width, y)
+	r.left.Position1 = fyne.NewPos(0, y)
+	r.left.Position2 = fyne.NewPos(start, y)
+	r.right.Position1 = fyne.NewPos(end, y)
+	r.right.Position2 = fyne.NewPos(size.Width, y)
 }
 
 func (*tabDividerRenderer) MinSize() fyne.Size {
 	return fyne.NewSize(0, ftheme.Size(ftheme.SizeNameSeparatorThickness))
 }
 
-func (r *tabDividerRenderer) Objects() []fyne.CanvasObject { return []fyne.CanvasObject{r.line} }
-func (*tabDividerRenderer) Destroy()                       {}
+func (r *tabDividerRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.left, r.right}
+}
+func (*tabDividerRenderer) Destroy() {}
 
 func (r *tabDividerRenderer) Refresh() {
-	r.line.StrokeColor = ftheme.Color(ftheme.ColorNameSeparator)
+	c := ftheme.Color(ftheme.ColorNameSeparator)
+	r.left.StrokeColor = c
+	r.right.StrokeColor = c
 	r.Layout(r.divider.Size())
-	canvas.Refresh(r.line)
+	canvas.Refresh(r.left)
+	canvas.Refresh(r.right)
 }
 
 type tabHeaderLayout struct{}

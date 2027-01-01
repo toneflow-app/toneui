@@ -8,14 +8,49 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// Decorator lets external skins customize the progress bar fill and radius.
+type Decorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(barSize, trackSize fyne.Size)
+	Refresh(track, bar *canvas.Rectangle, trackSize fyne.Size)
+}
+
+var (
+	decMu      sync.RWMutex
+	decorators = map[theme.SkinID]func(*Progress) Decorator{}
+)
+
+// RegisterDecorator registers an optional progress Decorator for skinID.
+func RegisterDecorator(skinID theme.SkinID, factory func(*Progress) Decorator) {
+	decMu.Lock()
+	defer decMu.Unlock()
+	if factory == nil {
+		delete(decorators, skinID)
+		return
+	}
+	decorators[skinID] = factory
+}
+
+func currentDecorator(p *Progress) Decorator {
+	decMu.RLock()
+	factory := decorators[theme.CurrentSkin()]
+	decMu.RUnlock()
+	if factory == nil {
+		return nil
+	}
+	return factory(p)
+}
 
 // Progress keeps the reported value accurate while smoothly animating its fill.
 type Progress struct {
@@ -74,9 +109,10 @@ func (*Progress) MinSize() fyne.Size { return fyne.NewSize(100, 10) }
 
 func (p *Progress) CreateRenderer() fyne.WidgetRenderer {
 	r := &thinProgressRenderer{
-		progress: p,
-		track:    canvas.NewRectangle(nil),
-		bar:      canvas.NewRectangle(nil),
+		progress:   p,
+		track:      canvas.NewRectangle(nil),
+		bar:        canvas.NewRectangle(nil),
+		decorators: map[theme.SkinID]Decorator{},
 	}
 	r.Refresh()
 	return r
@@ -85,6 +121,22 @@ func (p *Progress) CreateRenderer() fyne.WidgetRenderer {
 type thinProgressRenderer struct {
 	progress   *Progress
 	track, bar *canvas.Rectangle
+	decorators map[theme.SkinID]Decorator
+}
+
+func (r *thinProgressRenderer) activeDecorator() Decorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentDecorator(r.progress)
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *thinProgressRenderer) Layout(size fyne.Size) {
@@ -95,13 +147,21 @@ func (r *thinProgressRenderer) Layout(size fyne.Size) {
 	}
 	r.track.CornerRadius, r.bar.CornerRadius = radius, radius
 	ratio := max(0, min(1, r.progress.displayed))
-	r.bar.Resize(fyne.NewSize(size.Width*float32(ratio), size.Height))
+	barSize := fyne.NewSize(size.Width*float32(ratio), size.Height)
+	r.bar.Resize(barSize)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(barSize, size)
+	}
 }
 
 func (*thinProgressRenderer) MinSize() fyne.Size { return fyne.NewSize(100, 10) }
 
 func (r *thinProgressRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.track, r.bar}
+	objs := []fyne.CanvasObject{r.track, r.bar}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return objs
 }
 
 func (r *thinProgressRenderer) Destroy() { r.progress.StopAnimation() }
@@ -109,7 +169,11 @@ func (r *thinProgressRenderer) Destroy() { r.progress.StopAnimation() }
 func (r *thinProgressRenderer) Refresh() {
 	r.track.FillColor = ftheme.Color(ftheme.ColorNameInputBorder)
 	r.bar.FillColor = ftheme.Color(ftheme.ColorNamePrimary)
-	r.Layout(r.progress.Size())
+	size := r.progress.Size()
+	r.Layout(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh(r.track, r.bar, size)
+	}
 	r.track.Refresh()
 	r.bar.Refresh()
 }

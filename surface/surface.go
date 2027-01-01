@@ -7,6 +7,7 @@ package surface
 
 import (
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -18,6 +19,97 @@ import (
 	"github.com/toneflow-app/toneui/theme"
 	"github.com/toneflow-app/toneui/tokens"
 )
+
+// RowDecorator lets external skins add optional layers to RowSurface.
+type RowDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Apply(state RowState, background *canvas.Rectangle)
+}
+
+// PanelDecorator lets external skins decorate workspace panels.
+type PanelDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size, headingHeight float32, toolbar bool, corners WindowCorners)
+	Refresh(background *canvas.Rectangle, hasHeading, toolbar bool)
+}
+
+// FloatingDecorator lets external skins decorate FloatingSurface.
+type FloatingDecorator interface {
+	Objects() []fyne.CanvasObject
+	Layout(size fyne.Size)
+	Refresh(background *canvas.Rectangle)
+}
+
+var (
+	surfDecMu          sync.RWMutex
+	rowDecorators      = map[theme.SkinID]func() RowDecorator{}
+	panelDecorators    = map[theme.SkinID]func() PanelDecorator{}
+	floatingDecorators = map[theme.SkinID]func() FloatingDecorator{}
+)
+
+// RegisterRowDecorator registers an optional RowDecorator for skinID.
+func RegisterRowDecorator(skinID theme.SkinID, factory func() RowDecorator) {
+	surfDecMu.Lock()
+	defer surfDecMu.Unlock()
+	if factory == nil {
+		delete(rowDecorators, skinID)
+		return
+	}
+	rowDecorators[skinID] = factory
+}
+
+// RegisterPanelDecorator registers an optional PanelDecorator for skinID.
+func RegisterPanelDecorator(skinID theme.SkinID, factory func() PanelDecorator) {
+	surfDecMu.Lock()
+	defer surfDecMu.Unlock()
+	if factory == nil {
+		delete(panelDecorators, skinID)
+		return
+	}
+	panelDecorators[skinID] = factory
+}
+
+// RegisterFloatingDecorator registers an optional FloatingDecorator for skinID.
+func RegisterFloatingDecorator(skinID theme.SkinID, factory func() FloatingDecorator) {
+	surfDecMu.Lock()
+	defer surfDecMu.Unlock()
+	if factory == nil {
+		delete(floatingDecorators, skinID)
+		return
+	}
+	floatingDecorators[skinID] = factory
+}
+
+func currentRowDecorator() RowDecorator {
+	surfDecMu.RLock()
+	f := rowDecorators[theme.CurrentSkin()]
+	surfDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
+
+func currentPanelDecorator() PanelDecorator {
+	surfDecMu.RLock()
+	f := panelDecorators[theme.CurrentSkin()]
+	surfDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
+
+func currentFloatingDecorator() FloatingDecorator {
+	surfDecMu.RLock()
+	f := floatingDecorators[theme.CurrentSkin()]
+	surfDecMu.RUnlock()
+	if f == nil {
+		return nil
+	}
+	return f()
+}
 
 const rowFocusInset float32 = 3
 
@@ -35,6 +127,8 @@ type RowState struct {
 type RowSurface struct {
 	Background *canvas.Rectangle
 	Focus      *canvas.Rectangle
+	layer      *fyne.Container
+	decorators map[theme.SkinID]RowDecorator
 }
 
 // NewRow creates a RowSurface using the shared radius tokens.
@@ -42,21 +136,54 @@ func NewRow() RowSurface {
 	s := RowSurface{
 		Background: canvas.NewRectangle(color.Transparent),
 		Focus:      canvas.NewRectangle(color.Transparent),
+		layer:      container.NewWithoutLayout(),
+		decorators: map[theme.SkinID]RowDecorator{},
 	}
 	s.Background.CornerRadius = tokens.RadiusCard()
 	s.Focus.CornerRadius = tokens.RadiusSmall()
 	return s
 }
 
+func (s RowSurface) activeDecorator() RowDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat || s.decorators == nil {
+		return nil
+	}
+	if d, ok := s.decorators[id]; ok {
+		return d
+	}
+	d := currentRowDecorator()
+	if d != nil {
+		s.decorators[id] = d
+		if s.layer != nil {
+			for _, obj := range d.Objects() {
+				s.layer.Add(obj)
+			}
+		}
+	}
+	return d
+}
+
 // Objects returns the surface layers to place beneath row content.
 func (s RowSurface) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{s.Background, s.Focus}
+	return []fyne.CanvasObject{s.Background, s.layer, s.Focus}
+}
+
+// Layers returns the background, decorator layer, and focus ring.
+func (s RowSurface) Layers() (background, decorator, focus fyne.CanvasObject) {
+	return s.Background, s.layer, s.Focus
 }
 
 func (s RowSurface) Layout(size fyne.Size) {
 	h := tokens.StrokeHairline
 	s.Background.Move(fyne.NewPos(h/2, h/2))
 	s.Background.Resize(fyne.NewSize(max(0, size.Width-h), max(0, size.Height-h)))
+	if s.layer != nil {
+		s.layer.Resize(size)
+	}
+	if d := s.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
 	s.Focus.Move(fyne.NewPos(rowFocusInset, rowFocusInset))
 	s.Focus.Resize(fyne.NewSize(max(0, size.Width-2*rowFocusInset), max(0, size.Height-2*rowFocusInset)))
 }
@@ -84,6 +211,9 @@ func (s RowSurface) Apply(state RowState) {
 		s.Focus.StrokeColor = ftheme.Color(ftheme.ColorNameFocus)
 		s.Focus.StrokeWidth = tokens.StrokeHairline
 	}
+	if d := s.activeDecorator(); d != nil {
+		d.Apply(state, bg)
+	}
 	bg.Refresh()
 	s.Focus.Refresh()
 }
@@ -105,6 +235,10 @@ type roundedPanel struct {
 	content       fyne.CanvasObject
 	outlined      bool
 	fill          fyne.ThemeColorName
+	heading       fyne.CanvasObject
+	headingTop    float32
+	headingBottom float32
+	toolbar       bool
 	windowCorners WindowCorners
 }
 
@@ -125,6 +259,7 @@ func PrimaryWorkspacePanel(heading, content fyne.CanvasObject) fyne.CanvasObject
 		content:  container.NewBorder(hdr, nil, nil, nil, flush),
 		outlined: true,
 		fill:     theme.TimelineHeaderSurface,
+		heading:  hdr,
 	}
 	p.ExtendBaseWidget(p)
 	return p
@@ -161,6 +296,7 @@ func CompactWorkspacePanel(content fyne.CanvasObject) fyne.CanvasObject {
 	p := &roundedPanel{
 		content:  container.New(layout.NewCustomPaddedLayout(6, 6, 14, 14), content),
 		outlined: true,
+		toolbar:  true,
 	}
 	p.ExtendBaseWidget(p)
 	return p
@@ -169,7 +305,13 @@ func CompactWorkspacePanel(content fyne.CanvasObject) fyne.CanvasObject {
 func panelWithHeader(heading, content fyne.CanvasObject, outlined bool) fyne.CanvasObject {
 	body := container.NewBorder(heading, nil, nil, nil, content)
 	padded := container.New(layout.NewCustomPaddedLayout(8, 12, 18, 18), body)
-	p := &roundedPanel{content: padded, outlined: outlined}
+	p := &roundedPanel{
+		content:       padded,
+		outlined:      outlined,
+		heading:       heading,
+		headingTop:    8,
+		headingBottom: 6,
+	}
 	p.ExtendBaseWidget(p)
 	return p
 }
@@ -179,7 +321,7 @@ func (p *roundedPanel) CreateRenderer() fyne.WidgetRenderer {
 	if p.outlined {
 		bg.StrokeWidth = tokens.StrokeHairline
 	}
-	r := &panelRenderer{background: bg, panel: p}
+	r := &panelRenderer{background: bg, panel: p, decorators: map[theme.SkinID]PanelDecorator{}}
 	r.Refresh()
 	return r
 }
@@ -187,11 +329,34 @@ func (p *roundedPanel) CreateRenderer() fyne.WidgetRenderer {
 type panelRenderer struct {
 	background *canvas.Rectangle
 	panel      *roundedPanel
+	decorators map[theme.SkinID]PanelDecorator
+}
+
+func (r *panelRenderer) activeDecorator() PanelDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentPanelDecorator()
+	if d != nil {
+		r.decorators[id] = d
+	}
+	return d
 }
 
 func (r *panelRenderer) Layout(size fyne.Size) {
 	r.background.Resize(size)
 	r.panel.content.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		hh := size.Height - 2*tokens.StrokeHairline
+		if h := r.panel.heading; h != nil && !r.panel.toolbar {
+			hh = min(hh, r.panel.headingTop+h.Size().Height+r.panel.headingBottom)
+		}
+		d.Layout(size, max(hh, 0), r.panel.toolbar, r.panel.windowCorners)
+	}
 }
 
 func (r *panelRenderer) MinSize() fyne.Size { return r.panel.content.MinSize() }
@@ -213,13 +378,20 @@ func (r *panelRenderer) Refresh() {
 		r.background.StrokeColor = ftheme.Color(theme.PanelBorderColor)
 		r.background.StrokeWidth = tokens.StrokeHairline
 	}
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh(r.background, r.panel.heading != nil, r.panel.toolbar)
+	}
 	r.background.Refresh()
 	r.Layout(r.panel.Size())
 	r.panel.content.Refresh()
 }
 
 func (r *panelRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.background, r.panel.content}
+	objs := []fyne.CanvasObject{r.background}
+	if d := r.activeDecorator(); d != nil {
+		objs = append(objs, d.Objects()...)
+	}
+	return append(objs, r.panel.content)
 }
 
 func (*panelRenderer) Destroy() {}
@@ -255,11 +427,14 @@ func (s *floatingSurface) CreateRenderer() fyne.WidgetRenderer {
 		Variant:    canvas.DropShadow,
 	}
 	body := container.New(&floatingSurfaceLayout{}, s.content)
-	stack := container.NewStack(blur, bg, body)
+	layer := container.NewWithoutLayout()
 	r := &floatingSurfaceRenderer{
-		WidgetRenderer: widget.NewSimpleRenderer(stack),
-		blur:           blur,
-		background:     bg,
+		blur:       blur,
+		background: bg,
+		layer:      layer,
+		body:       body,
+		surface:    s,
+		decorators: map[theme.SkinID]FloatingDecorator{},
 	}
 	r.Refresh()
 	return r
@@ -287,10 +462,49 @@ func (floatingSurfaceLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 }
 
 type floatingSurfaceRenderer struct {
-	fyne.WidgetRenderer
 	blur       *canvas.Blur
 	background *canvas.Rectangle
+	layer      *fyne.Container
+	body       fyne.CanvasObject
+	surface    *floatingSurface
+	decorators map[theme.SkinID]FloatingDecorator
 }
+
+func (r *floatingSurfaceRenderer) activeDecorator() FloatingDecorator {
+	id := theme.CurrentSkin()
+	if id == theme.SkinFlat {
+		return nil
+	}
+	if d, ok := r.decorators[id]; ok {
+		return d
+	}
+	d := currentFloatingDecorator()
+	if d != nil {
+		r.decorators[id] = d
+		for _, obj := range d.Objects() {
+			r.layer.Add(obj)
+		}
+	}
+	return d
+}
+
+func (r *floatingSurfaceRenderer) Layout(size fyne.Size) {
+	r.blur.Resize(size)
+	r.background.Resize(size)
+	r.layer.Resize(size)
+	r.body.Resize(size)
+	if d := r.activeDecorator(); d != nil {
+		d.Layout(size)
+	}
+}
+
+func (r *floatingSurfaceRenderer) MinSize() fyne.Size { return r.body.MinSize() }
+
+func (r *floatingSurfaceRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.blur, r.background, r.layer, r.body}
+}
+
+func (*floatingSurfaceRenderer) Destroy() {}
 
 func (r *floatingSurfaceRenderer) Refresh() {
 	r.blur.Refresh()
@@ -300,7 +514,12 @@ func (r *floatingSurfaceRenderer) Refresh() {
 	r.background.StrokeWidth = tokens.StrokeHairline
 	r.background.StrokeColor = ftheme.Color(theme.PanelBorderColor)
 	r.background.Shadow.Color = ftheme.Color(ftheme.ColorNameShadow)
-	r.WidgetRenderer.Refresh()
+	if d := r.activeDecorator(); d != nil {
+		d.Refresh(r.background)
+	}
+	r.background.Refresh()
+	r.Layout(r.surface.Size())
+	r.body.Refresh()
 }
 
 // SelectionRow adds a themed selection outline around row content.
