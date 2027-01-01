@@ -12,7 +12,10 @@ import (
 	"fyne.io/fyne/v2/container"
 	ftheme "fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"github.com/toneflow-app/toneui/badge"
 	"github.com/toneflow-app/toneui/button"
+	"github.com/toneflow-app/toneui/empty"
+	"github.com/toneflow-app/toneui/folderpicker"
 	"github.com/toneflow-app/toneui/input"
 	"github.com/toneflow-app/toneui/jogslider"
 	"github.com/toneflow-app/toneui/menu"
@@ -83,15 +86,38 @@ func main() {
 	compact := tile.New(ftheme.DocumentIcon(), "FLAC", "Lossless", nil, func() {})
 	compact.SetSelected(true)
 
+	badges := container.NewHBox(
+		badge.New("Neutral", badge.Neutral),
+		badge.New("Primary", badge.Primary),
+		badge.New("Success", badge.Success),
+		badge.New("Warning", badge.Warning),
+		badge.New("Error", badge.Error),
+		badge.NewCount(12),
+	)
+	picked := widget.NewLabel("No folder selected yet.")
+	picked.Importance = widget.LowImportance
+	openPicker := button.NewWithIcon("Open Folder Picker", ftheme.FolderOpenIcon(), func() {
+		folderpicker.New(w, "", func(uri fyne.ListableURI, err error) {
+			if err == nil && uri != nil {
+				picked.SetText(uri.Path())
+			}
+		}).Show()
+	})
+	emptyDemo := empty.New(ftheme.FolderOpenIcon(), "No items yet", "Add a folder to browse files and preview empty states.", openPicker)
+
 	controlsPage := container.NewVScroll(container.NewVBox(
 		surface.WorkspacePanel(widget.NewLabelWithStyle("Buttons & Actions", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 			container.NewHBox(primary, secondary, help, closeBtn)),
+		surface.WorkspacePanel(widget.NewLabelWithStyle("Badges & Counters", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			badges),
 		surface.WorkspacePanel(widget.NewLabelWithStyle("Selection & Toggles", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 			container.NewVBox(seg, sel, container.NewHBox(sw, chk))),
 		surface.WorkspacePanel(widget.NewLabelWithStyle("Sliders & Inputs", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 			container.NewVBox(sl, jog, param.Row, stepper.Content())),
 		surface.WorkspacePanel(widget.NewLabelWithStyle("Progress & Cards", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 			container.NewVBox(prog, container.NewHBox(ring, card, compact))),
+		surface.WorkspacePanel(widget.NewLabelWithStyle("Empty State & Folder Picker", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			container.NewVBox(emptyDemo, container.NewCenter(picked))),
 	))
 
 	themeGrid := container.NewGridWrap(fyne.NewSize(210, 175))

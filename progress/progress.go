@@ -216,8 +216,8 @@ func (ring *Ring) CreateRenderer() fyne.WidgetRenderer {
 		foreground := ftheme.Color(ftheme.ColorNamePrimary)
 		track := ftheme.Color(ftheme.ColorNameInputBorder)
 		cx, cy := float64(width)/2, float64(height)/2
-		radius := float64(min(width, height))/2 - 6
 		thickness := float64(min(width, height)) * 0.085
+		radius := float64(min(width, height))/2 - thickness/2 - 2
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy

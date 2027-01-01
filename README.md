@@ -53,6 +53,8 @@ Run the interactive gallery to explore all components and built-in themes:
 go run ./examples/gallery
 ```
 
+For full runnable mini-apps (`tasks`, `pomodoro`, `notes`, `converter`) with light & dark screenshots, see [examples/README.md](examples/README.md).
+
 ## Built-in Themes
 
 `toneui` ships with **9 flat color themes**, each with calibrated dark and light palettes checked for contrast:
