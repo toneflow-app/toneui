@@ -193,6 +193,13 @@ Centered empty-state view with optional icon tile, title, wrapping description, 
 |---|---|
 | ![Empty light](docs/screenshots/empty-light.png) | ![Empty dark](docs/screenshots/empty-dark.png) |
 
+### `folderpicker`
+Asynchronous local folder and file browser modal with search, breadcrumbs, list/grid views, hidden-item toggle, and new-folder creation.
+
+| Light | Dark |
+|---|---|
+| ![FolderPicker light](docs/screenshots/folderpicker-light.png) | ![FolderPicker dark](docs/screenshots/folderpicker-dark.png) |
+
 ### Additional Packages
 - **`tokens`** — shared corner radius scale, stroke widths, and text sizes.
 - **`colorutil`** — RGB/NRGBA helpers, blending, and selection tinting.

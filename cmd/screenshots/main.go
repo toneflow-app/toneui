@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -23,6 +24,7 @@ import (
 	"github.com/toneflow-app/toneui/badge"
 	"github.com/toneflow-app/toneui/button"
 	"github.com/toneflow-app/toneui/empty"
+	"github.com/toneflow-app/toneui/folderpicker"
 	"github.com/toneflow-app/toneui/header"
 	"github.com/toneflow-app/toneui/input"
 	"github.com/toneflow-app/toneui/jogslider"
@@ -264,6 +266,13 @@ func main() {
 			},
 		},
 		{
+			name: "folderpicker",
+			size: fyne.NewSize(880, 560),
+			build: func(fyne.Canvas) fyne.CanvasObject {
+				return widget.NewLabel("")
+			},
+		},
+		{
 			name: "themes",
 			size: fyne.NewSize(690, 560),
 			build: func(fyne.Canvas) fyne.CanvasObject {
@@ -298,11 +307,26 @@ func main() {
 		for _, s := range shots {
 			w := app.NewWindow(s.name)
 			w.Resize(s.size)
-			bg := canvas.NewRectangle(ftheme.Color(ftheme.ColorNameBackground))
-			content := container.NewStack(bg, container.New(layout.NewCustomPaddedLayout(16, 16, 16, 16), s.build(w.Canvas())))
-			w.SetContent(content)
-			w.Resize(s.size)
+			var dismiss func()
+			if s.name == "folderpicker" {
+				bg := canvas.NewRectangle(ftheme.Color(ftheme.ColorNameBackground))
+				w.SetContent(bg)
+				w.Resize(s.size)
+				p := folderpicker.NewFilePicker(w, "docs/screenshots", folderpicker.ImageFiles(), nil)
+				p.Show()
+				p.Resize(fyne.NewSize(s.size.Width-32, s.size.Height-32))
+				time.Sleep(200 * time.Millisecond)
+				dismiss = p.Dismiss
+			} else {
+				bg := canvas.NewRectangle(ftheme.Color(ftheme.ColorNameBackground))
+				content := container.NewStack(bg, container.New(layout.NewCustomPaddedLayout(16, 16, 16, 16), s.build(w.Canvas())))
+				w.SetContent(content)
+				w.Resize(s.size)
+			}
 			img := w.Canvas().Capture()
+			if dismiss != nil {
+				dismiss()
+			}
 			outPath := filepath.Join(outDir, fmt.Sprintf("%s-%s.png", s.name, mode.label))
 			f, err := os.Create(outPath)
 			if err != nil {
