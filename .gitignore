@@ -1,0 +1,19 @@
+# Binaries and build outputs
+bin/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.app
+
+# Test artifacts
+*.test
+*.out
+coverage.txt
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
